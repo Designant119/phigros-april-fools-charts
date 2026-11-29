@@ -1,0 +1,57 @@
+name: fetch-phigros-4101
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: download xapk
+        run: |
+          set -x
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          URL="https://d.apkpure.net/b/APK/com.PigeonGames.Phigros?version=latest"
+          for i in 1 2 3; do
+            curl -L --retry 3 --retry-all-errors -C - -m 900 -A "$UA" "$URL" -o /tmp/phigros.xapk && break || sleep 5
+          done
+          ls -lh /tmp/phigros.xapk
+          sha256sum /tmp/phigros.xapk
+          file /tmp/phigros.xapk
+
+      - name: inspect structure
+        run: |
+          unzip -l /tmp/phigros.xapk | head -40
+          echo "--- total entries:"
+          unzip -l /tmp/phigros.xapk | tail -2
+
+      - name: read version from manifest
+        run: |
+          pip install -q androguard
+          python3 - <<'PY'
+          import zipfile, io
+          from androguard.core.apk import APK
+          import glob, os
+          z = zipfile.ZipFile('/tmp/phigros.xapk')
+          names = z.namelist()
+          apks = [n for n in names if n.lower().endswith('.apk')]
+          print('inner apks:', apks)
+          for n in apks:
+              data = z.read(n)
+              open('/tmp/' + os.path.basename(n), 'wb').write(data)
+          for f in glob.glob('/tmp/*.apk'):
+              try:
+                  a = APK(f)
+                  print(f, a.get_package(), a.get_androidversion_name(), a.get_androidversion_code())
+              except Exception as e:
+                  print(f, 'ERR', e)
+          PY
+
+      - name: upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: phigros-4101-xapk
+          path: |
+            /tmp/phigros.xapk
+            /tmp/*.apk
+          retention-days: 7
