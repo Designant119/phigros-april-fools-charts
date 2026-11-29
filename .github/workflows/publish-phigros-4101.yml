@@ -14,12 +14,22 @@ jobs:
         run: |
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
           URL="https://d.apkpure.net/b/APK/com.PigeonGames.Phigros?version=latest"
-          for i in 1 2 3; do
-            curl -L --retry 3 --retry-all-errors -C - -m 900 -A "$UA" "$URL" -o /tmp/Phigros_4.1.0.1_APKPure.xapk && break || sleep 5
+          OUT=/tmp/Phigros_4.1.0.1_APKPure.xapk
+          for i in 1 2 3 4; do
+            rm -f "$OUT"
+            curl -L --retry 3 --retry-all-errors -m 1200 -A "$UA" "$URL" -o "$OUT" || true
+            sz=$(stat -c %s "$OUT" 2>/dev/null || echo 0)
+            echo "attempt $i size=$sz"
+            if [ "$sz" -gt 600000000 ] && [ "$sz" -lt 800000000 ]; then
+              echo "size ok"
+              break
+            fi
+            sleep 5
           done
-          ls -lh /tmp/Phigros_4.1.0.1_APKPure.xapk
-          sha256sum /tmp/Phigros_4.1.0.1_APKPure.xapk
-          echo "SHA256=$(sha256sum /tmp/Phigros_4.1.0.1_APKPure.xapk | cut -d' ' -f1)" >> "$GITHUB_ENV"
+          ls -lh "$OUT"
+          file "$OUT"
+          unzip -l "$OUT" | tail -3
+          echo "SHA256=$(sha256sum "$OUT" | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
       - name: publish to release
         env:
