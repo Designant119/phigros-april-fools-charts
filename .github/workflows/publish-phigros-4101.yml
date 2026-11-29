@@ -1,0 +1,42 @@
+name: publish-phigros-4101
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: download xapk
+        run: |
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          URL="https://d.apkpure.net/b/APK/com.PigeonGames.Phigros?version=latest"
+          for i in 1 2 3; do
+            curl -L --retry 3 --retry-all-errors -C - -m 900 -A "$UA" "$URL" -o /tmp/Phigros_4.1.0.1_APKPure.xapk && break || sleep 5
+          done
+          ls -lh /tmp/Phigros_4.1.0.1_APKPure.xapk
+          sha256sum /tmp/Phigros_4.1.0.1_APKPure.xapk
+          echo "SHA256=$(sha256sum /tmp/Phigros_4.1.0.1_APKPure.xapk | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: publish to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES="Phigros 4.1.0.1 (versionCode 162) 完整安装包（XAPK 格式）
+          
+          来源：APKPure 官方镜像，包名 com.PigeonGames.Phigros，版本已用 androguard 校验。
+          内含：base apk + UnityDataAssetPack + UnityStreamingAssetsPack + arm64_v8a config。
+          
+          安装方式：用 Split APKs Installer / APKPure 客户端装 XAPK，或者解压后自己装分片。
+          
+          SHA256: $SHA256
+          仅供学习和备份使用，版权归鸽游 Pigeon Games 所有。"
+          if gh release view phigros-4.1.0.1 >/dev/null 2>&1; then
+            gh release upload phigros-4.1.0.1 "/tmp/Phigros_4.1.0.1_APKPure.xapk" --clobber
+          else
+            gh release create phigros-4.1.0.1 --title "Phigros 4.1.0.1 安装包（2026-11-24）" --notes "$NOTES" "/tmp/Phigros_4.1.0.1_APKPure.xapk"
+          fi
+          gh release view phigros-4.1.0.1
