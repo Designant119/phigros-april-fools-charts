@@ -17,37 +17,60 @@ jobs:
           OUT=/tmp/Phigros_4.1.0.1_APKPure.xapk
           for i in 1 2 3 4; do
             rm -f "$OUT"
-            curl -L --retry 3 --retry-all-errors -m 1200 -A "$UA" "$URL" -o "$OUT" || true
+            curl -L --retry 3 --retry-all-errors -m 1800 -A "$UA" "$URL" -o "$OUT" || true
             sz=$(stat -c %s "$OUT" 2>/dev/null || echo 0)
             echo "attempt $i size=$sz"
-            if [ "$sz" -gt 600000000 ] && [ "$sz" -lt 800000000 ]; then
+            if [ "$sz" -gt 2700000000 ] && [ "$sz" -lt 3000000000 ]; then
               echo "size ok"
               break
             fi
             sleep 5
           done
           ls -lh "$OUT"
-          file "$OUT"
-          unzip -l "$OUT" | tail -3
           echo "SHA256=$(sha256sum "$OUT" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+
+      - name: unpack
+        run: |
+          rm -rf /tmp/x && mkdir -p /tmp/x
+          unzip -q /tmp/Phigros_4.1.0.1_APKPure.xapk -d /tmp/x
+          ls -lh /tmp/x
+          cd /tmp/x
+          for f in *.apk; do echo "$f"; done
+          [ -f com.PigeonGames.Phigros.apk ] && cp com.PigeonGames.Phigros.apk Phigros_4.1.0.1_base.apk
+          [ -f config.arm64_v8a.apk ] && cp config.arm64_v8a.apk Phigros_4.1.0.1_config.arm64_v8a.apk
+          [ -f UnityDataAssetPack.apk ] && cp UnityDataAssetPack.apk Phigros_4.1.0.1_DataAssetPack.apk
+          [ -f UnityStreamingAssetsPack.apk ] && cp UnityStreamingAssetsPack.apk Phigros_4.1.0.1_StreamingAssetsPack.apk
+          [ -f manifest.json ] && cp manifest.json Phigros_4.1.0.1_manifest.json
+          ls -lh Phigros_4.1.0.1_* 
 
       - name: publish to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          NOTES="Phigros 4.1.0.1 (versionCode 162) 完整安装包（XAPK 格式）
-          
-          来源：APKPure 官方镜像，包名 com.PigeonGames.Phigros，版本已用 androguard 校验。
-          内含：base apk + UnityDataAssetPack + UnityStreamingAssetsPack + arm64_v8a config。
-          
-          安装方式：用 Split APKs Installer / APKPure 客户端装 XAPK，或者解压后自己装分片。
-          
-          SHA256: $SHA256
-          仅供学习和备份使用，版权归鸽游 Pigeon Games 所有。"
+          NOTES="Phigros 4.1.0.1 (versionCode 162)，2026-11-24 更新版本，APK 分片包。
+
+          来源 APKPure 镜像，包名 com.PigeonGames.Phigros，版本用 androguard 校验过。
+
+          一共四片，装的时候必须一起装（这是 split APK，不是一个单独 apk）：
+            base.apk                       主壳
+            config.arm64_v8a.apk           64位原生库
+            DataAssetPack.apk              Unity 资源
+            StreamingAssetsPack.apk        游戏数据（全部曲目、谱面、曲绘）
+
+          安装办法：用 Split APKs Installer（SAI）或者 APKPure 客户端，把四片一起选上装。
+
+          整包 XAPK 的 SHA256: $SHA256
+          仅供学习和备份，版权归鸽游 Pigeon Games 所有。"
+          ASSETS=$(ls /tmp/x/Phigros_4.1.0.1_* | tr '\n' ' ')
+          echo "assets: $ASSETS"
           if gh release view phigros-4.1.0.1 >/dev/null 2>&1; then
-            gh release upload phigros-4.1.0.1 "/tmp/Phigros_4.1.0.1_APKPure.xapk" --clobber
+            gh release edit phigros-4.1.0.1 --title "Phigros 4.1.0.1 安装包（2026-11-24）" --notes "$NOTES"
           else
-            gh release create phigros-4.1.0.1 --title "Phigros 4.1.0.1 安装包（2026-11-24）" --notes "$NOTES" "/tmp/Phigros_4.1.0.1_APKPure.xapk"
+            gh release create phigros-4.1.0.1 --title "Phigros 4.1.0.1 安装包（2026-11-24）" --notes "$NOTES"
           fi
+          for a in $ASSETS; do
+            echo "uploading $a"
+            gh release upload phigros-4.1.0.1 "$a" --clobber
+          done
           gh release view phigros-4.1.0.1
