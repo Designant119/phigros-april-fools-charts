@@ -1,0 +1,45 @@
+name: probe-apk-sources
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: probe sources
+        run: |
+          set +e
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          for u in \
+            "https://apkpure.com/phigros/com.PigeonGames.Phigros" \
+            "https://apkpure.net/phigros/com.PigeonGames.Phigros" \
+            "https://d.apkpure.com/b/APK/com.PigeonGames.Phigros?version=latest" \
+            "https://d.apkpure.net/b/APK/com.PigeonGames.Phigros?version=latest" \
+            "https://www.apkmirror.com/?s=phigros" \
+            "https://apkcombo.com/phigros/com.PigeonGames.Phigros/" \
+            "https://www.taptap.cn/app/165287" \
+            "https://api.taptapdada.com/app/v1/detail" \
+          ; do
+            echo "=== $u"
+            curl -sL -o /tmp/out -w "http=%{http_code} size=%{size_download} type=%{content_type} url=%{url_effective}\n" -m 40 -A "$UA" "$u" || echo "curl_fail"
+            head -c 200 /tmp/out | tr -d '\0' | head -3
+            echo
+            echo
+          done
+
+      - name: find latest version strings
+        run: |
+          set +e
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+          echo "--- apkpure page version grep"
+          curl -sL -m 40 -A "$UA" "https://apkpure.com/phigros/com.PigeonGames.Phigros" -o /tmp/ap.html
+          grep -oE "4\.1\.0[^<]{0,20}" /tmp/ap.html | head -10
+          grep -oE "\"version\":\"[^\"]+\"" /tmp/ap.html | head -10
+          echo "--- direct link headers"
+          curl -sIL -m 60 -A "$UA" "https://d.apkpure.com/b/APK/com.PigeonGames.Phigros?version=latest" | head -30
+
+      - name: bandwidth sanity
+        run: |
+          echo "download 20MB from speedtest-ish source"
+          curl -sL -o /tmp/t.bin -m 90 -w "size=%{size_download} speed=%{speed_download}\n" "https://speed.cloudflare.com/__down?bytes=20000000" || echo cf_fail
