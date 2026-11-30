@@ -1,0 +1,116 @@
+name: diag-chart-names2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: download streaming pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download phigros-4.1.0.1 --pattern "Phigros_4.1.0.1_StreamingAssetsPack.apk" --dir /tmp
+          ls -lh /tmp/*.apk
+
+      - name: unpack apk
+        run: |
+          mkdir -p /tmp/sa
+          unzip -q /tmp/*.apk -d /tmp/sa
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: install unitypy
+        run: pip install -q UnityPy
+
+      - name: parse catalog keys
+        run: |
+          python3 - <<'PY'
+          import json, base64, re, collections
+          d = json.load(open('/tmp/sa/assets/aa/catalog.json'))
+          raw = base64.b64decode(d['m_KeyDataString'])
+          print('raw len', len(raw))
+          # 抽所有 ASCII 可打印串（>=4）
+          strs = [m.group().decode('utf-8','ignore') for m in re.finditer(rb'[ -~]{4,}', raw)]
+          uniq = sorted(set(strs))
+          print('字符串总数', len(strs), '去重', len(uniq))
+          print('--- 含 Chart 的 ---')
+          for s in [x for x in uniq if 'Chart' in x][:40]:
+              print(' ', s[:180])
+          print('--- 含 Assets/ 或 / 的 ---')
+          sl = [x for x in uniq if '/' in x or 'Assets' in x]
+          print('数量', len(sl))
+          for s in sl[:40]:
+              print(' ', s[:180])
+          print('--- 含常见曲名特征（字母+空格+by 等） ---')
+          print('--- 长度>=10 且含空格的 ---')
+          sp = [x for x in uniq if len(x) >= 10 and ' ' in x]
+          print('数量', len(sp))
+          for s in sp[:40]:
+              print(' ', s[:180])
+          json.dump({'all': uniq}, open('/tmp/catalog_keys.json','w'), ensure_ascii=False)
+          PY
+
+      - name: scan all bundles
+        run: |
+          python3 - <<'PY'
+          import UnityPy, os, json, glob
+          from UnityPy.enums import ClassIDType
+          out = {}
+          bundles = glob.glob('/tmp/sa/**/*.bundle', recursive=True)
+          print('bundle', len(bundles))
+          for i,p in enumerate(bundles):
+              base = os.path.basename(p)[:-7]
+              names = []
+              is_chart = False
+              try:
+                  env = UnityPy.load(p)
+                  for obj in env.objects:
+                      try:
+                          dd = obj.read()
+                          nm = getattr(dd,'m_Name',None)
+                          nms = str(nm) if nm else ''
+                          names.append(f'{obj.type.name}:{nms}')
+                          if obj.type == ClassIDType.TextAsset and 'Chart' in nms:
+                              txt = getattr(dd,'m_Script',None) or getattr(dd,'text',None)
+                              if isinstance(txt, bytes): txt = txt.decode('utf-8','ignore')
+                              if isinstance(txt,str) and 'judgeLineList' in txt:
+                                  is_chart = True
+                      except Exception:
+                          pass
+              except Exception as e:
+                  names.append('ERR')
+              out[base] = {'files': names[:12], 'chart': is_chart}
+              if i % 300 == 0: print('scan', i, flush=True)
+          json.dump(out, open('/tmp/bundle_assets.json','w'), ensure_ascii=False)
+          ch = [k for k,v in out.items() if v['chart']]
+          print('chart bundles', len(ch))
+          # 统计对象名类型
+          from collections import Counter
+          c = Counter()
+          for v in out.values():
+              for f in v['files']:
+                  c[f.split(':')[0]] += 1
+          print('类型分布', c.most_common(15))
+          PY
+
+      - name: zip results
+        run: |
+          cd /tmp && zip -q -j diag2.zip catalog_keys.json bundle_assets.json
+          ls -lh diag2.zip
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: chart-name-diag2
+          path: /tmp/diag2.zip
+          retention-days: 3
