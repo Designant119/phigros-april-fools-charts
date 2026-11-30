@@ -1,0 +1,99 @@
+name: diag-chart-names3
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: download streaming pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download phigros-4.1.0.1 --pattern "Phigros_4.1.0.1_StreamingAssetsPack.apk" --dir /tmp
+          ls -lh /tmp/*.apk
+
+      - name: unpack apk
+        run: |
+          mkdir -p /tmp/sa
+          unzip -q /tmp/*.apk -d /tmp/sa
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: install unitypy
+        run: pip install -q UnityPy
+
+      - name: dump containers
+        run: |
+          python3 - <<'PY'
+          import UnityPy, os, json, glob
+          from UnityPy.enums import ClassIDType
+          out = {}
+          bundles = glob.glob('/tmp/sa/**/*.bundle', recursive=True)
+          print('bundle', len(bundles))
+          for i, p in enumerate(bundles):
+              base = os.path.basename(p)[:-7]
+              conts = []
+              is_chart = False
+              try:
+                  env = UnityPy.load(p)
+                  for obj in env.objects:
+                      if obj.type == ClassIDType.TextAsset:
+                          d = obj.read()
+                          nm = getattr(d,'m_Name','') or ''
+                          txt = getattr(d,'m_Script',None) or getattr(d,'text',None)
+                          if isinstance(txt, bytes): txt = txt.decode('utf-8','ignore')
+                          if nm.startswith('Chart_') and isinstance(txt,str) and 'judgeLineList' in txt:
+                              is_chart = True
+                      if obj.type == ClassIDType.AssetBundle:
+                          try:
+                              d = obj.read()
+                              for c in (getattr(d,'m_Container',None) or []):
+                                  try:
+                                      conts.append(str(c))
+                                  except Exception:
+                                      conts.append(repr(c)[:80])
+                          except Exception as e:
+                              conts.append('ERR:'+str(e)[:60])
+              except Exception as e:
+                  conts.append('LOADERR')
+              if is_chart or conts:
+                  out[base] = {'chart': is_chart, 'containers': conts[:6]}
+              if i % 250 == 0: print('scan', i, flush=True)
+          json.dump(out, open('/tmp/bundle_containers.json','w'), ensure_ascii=False, indent=0)
+          print('有容器的条目', len([1 for v in out.values() if v['containers']]))
+          sample = [v for v in out.values() if v['containers']][:5]
+          for s in sample: print('SAMPLE', s)
+          chart_c = [v['containers'] for v in out.values() if v['chart'] and v['containers']]
+          print('chart 且有容器', len(chart_c))
+          for s in chart_c[:5]: print('CHART-C', s)
+          PY
+
+      - name: upload results
+        run: |
+          cd /tmp && zip -q -j diag3.zip bundle_containers.json
+          ls -lh diag3.zip
+
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: chart-name-diag3
+          path: /tmp/diag3.zip
+          retention-days: 3
+
+      - name: upload catalog to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp /tmp/sa/assets/aa/catalog.json /tmp/Phigros_4.1.0.1_catalog.json
+          gh release upload phigros-4.1.0.1 /tmp/Phigros_4.1.0.1_catalog.json --clobber || echo "upload failed"
