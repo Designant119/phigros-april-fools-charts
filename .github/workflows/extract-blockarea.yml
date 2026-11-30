@@ -1,0 +1,61 @@
+name: extract-blockarea
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: download streaming pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download phigros-4.1.0.1 --pattern "Phigros_4.1.0.1_StreamingAssetsPack.apk" --dir /tmp
+          ls -lh /tmp/*.apk
+
+      - name: inspect apk
+        run: |
+          unzip -l /tmp/*.apk | head -40
+          echo "--- entries:"
+          unzip -l /tmp/*.apk | tail -2
+
+      - name: unpack
+        run: |
+          mkdir -p /tmp/sa
+          unzip -q /tmp/*.apk -d /tmp/sa
+          du -sh /tmp/sa
+          find /tmp/sa -maxdepth 3 -type d | head -30
+
+      - name: grep blockAreaList
+        run: |
+          echo "--- files containing blockAreaList:"
+          grep -rl "blockAreaList" /tmp/sa 2>/dev/null | head -40 > /tmp/hits.txt
+          wc -l /tmp/hits.txt
+          cat /tmp/hits.txt
+          echo "--- count all json-ish:"
+          find /tmp/sa -type f | wc -l
+
+      - name: collect samples
+        run: |
+          mkdir -p /tmp/out
+          if [ -s /tmp/hits.txt ]; then
+            head -20 /tmp/hits.txt | while read f; do
+              cp "$f" /tmp/out/ 2>/dev/null
+            done
+          fi
+          ls -lh /tmp/out || true
+          du -sh /tmp/out || true
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: blockarea-samples
+          path: |
+            /tmp/out
+            /tmp/hits.txt
+          retention-days: 7
