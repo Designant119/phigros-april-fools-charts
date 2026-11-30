@@ -1,0 +1,129 @@
+name: diag-chart-names
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: download streaming pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download phigros-4.1.0.1 --pattern "Phigros_4.1.0.1_StreamingAssetsPack.apk" --dir /tmp
+          ls -lh /tmp/*.apk
+
+      - name: unpack apk
+        run: |
+          mkdir -p /tmp/sa
+          unzip -q /tmp/*.apk -d /tmp/sa
+          echo "--- catalog 类文件 ---"
+          find /tmp/sa -iname "catalog*" -o -iname "*.json" | head -30
+          echo "--- aa 目录 ---"
+          find /tmp/sa -maxdepth 6 -type d -name aa | head
+          ls -la /tmp/sa/assets/aa 2>/dev/null | head -20
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: install unitypy
+        run: pip install -q UnityPy
+
+      - name: inspect bundles
+        run: |
+          python3 - <<'PY'
+          import UnityPy, os, glob, json
+          bundles = glob.glob('/tmp/sa/**/*.bundle', recursive=True)
+          print('bundle 总数', len(bundles))
+          # 抽样 3 个
+          for p in bundles[:3]:
+              print('='*40)
+              print(os.path.basename(p), os.path.getsize(p))
+              env = UnityPy.load(p)
+              try:
+                  c = getattr(env, 'container', None)
+                  print('container:', (list(c.keys())[:20] if c else None))
+              except Exception as e:
+                  print('container err', e)
+              for obj in env.objects:
+                  try:
+                      d = obj.read()
+                      print(' ', obj.type.name, repr(getattr(d,'m_Name',None))[:60])
+                  except Exception as e:
+                      print(' ', obj.type.name, 'ERR', e)
+          PY
+
+      - name: scan catalog
+        run: |
+          python3 - <<'PY'
+          import os, json, glob, base64, struct
+          cats = glob.glob('/tmp/sa/**/catalog*', recursive=True)
+          print('catalog 候选', [(c, os.path.getsize(c)) for c in cats])
+          for c in cats:
+              print('='*40, c, os.path.getsize(c))
+              if c.endswith('.json'):
+                  try:
+                      d = json.load(open(c))
+                      print('json 顶层键:', list(d.keys()))
+                      ids = d.get('m_InternalIds') or []
+                      print('internalIds 数量', len(ids))
+                      for i in ids[:15]:
+                          print('  ID', i[:160])
+                      # 找 Chart 相关
+                      hits = [i for i in ids if 'Chart_' in i or 'chart' in i.lower()]
+                      print('含Chart的ID数量', len(hits))
+                      for i in hits[:10]:
+                          print('  HIT', i[:200])
+                  except Exception as e:
+                      print('json err', e)
+                      print(open(c,'rb').read(200))
+              else:
+                  print('binary head', open(c,'rb').read(200)[:200])
+          PY
+
+      - name: dump key table
+        run: |
+          python3 - <<'PY'
+          import os, json, glob, base64, struct
+          cats = [c for c in glob.glob('/tmp/sa/**/catalog*', recursive=True) if c.endswith('.json')]
+          out = {}
+          for c in cats[:1]:
+              d = json.load(open(c))
+              ks = d.get('m_KeyDataString')
+              print('KeyDataString 类型', type(ks), (len(ks) if ks else 0))
+              if isinstance(ks, str):
+                  try:
+                      raw = base64.b64decode(ks)
+                      print('解码长度', len(raw))
+                      # 按 \0 切分字符串观察
+                      parts = raw.split(b'\x00')
+                      printable = [p.decode('utf-8','ignore') for p in parts if p and all(32<=b<127 for b in p)]
+                      print('可打印段数量', len(printable))
+                      for p in printable[:60]:
+                          print('  K', p[:120])
+                      out['printable'] = printable
+                  except Exception as e:
+                      print('b64 err', e)
+          ks2 = out.get('printable')
+          if ks2:
+              hits = [k for k in ks2 if 'Chart_' in k]
+              print('含Chart的key数量', len(hits))
+              for k in hits[:20]:
+                  print('  CHARTKEY', k[:200])
+          json.dump(out, open('/tmp/catalog_probe.json','w'), ensure_ascii=False, indent=1)
+          PY
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: chart-name-diag
+          path: /tmp/catalog_probe.json
+          retention-days: 3
