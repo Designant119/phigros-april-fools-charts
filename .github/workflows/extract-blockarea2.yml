@@ -1,0 +1,81 @@
+name: extract-blockarea2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: download streaming pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download phigros-4.1.0.1 --pattern "Phigros_4.1.0.1_StreamingAssetsPack.apk" --dir /tmp
+          ls -lh /tmp/*.apk
+
+      - name: unpack apk
+        run: |
+          mkdir -p /tmp/sa
+          unzip -q /tmp/*.apk -d /tmp/sa
+          find /tmp/sa -name "*.bundle" | wc -l
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: install unitypy
+        run: pip install -q UnityPy
+
+      - name: scan bundles for charts
+        run: |
+          mkdir -p /tmp/out
+          python3 - <<'PY'
+          import UnityPy, os, sys, traceback
+          from UnityPy.enums import ClassIDType
+          found=0; scanned=0; named=[]
+          for root,_,files in os.walk('/tmp/sa'):
+              for f in files:
+                  if not f.endswith('.bundle'): continue
+                  p=os.path.join(root,f); scanned+=1
+                  try:
+                      env=UnityPy.load(p)
+                      for obj in env.objects:
+                          if obj.type != ClassIDType.TextAsset: continue
+                          try: d=obj.read()
+                          except Exception: continue
+                          txt=getattr(d,'m_Script',None)
+                          if txt is None: txt=getattr(d,'text',None)
+                          if isinstance(txt,bytes): txt=txt.decode('utf-8','ignore')
+                          if not isinstance(txt,str): continue
+                          if 'blockAreaList' in txt:
+                              name=getattr(d,'m_Name',None) or f.replace('.bundle','')
+                              out=f'/tmp/out/{name}.json'
+                              open(out,'w',encoding='utf-8').write(txt)
+                              named.append(name); found+=1
+                  except Exception:
+                      pass
+                  if scanned%200==0:
+                      print(f'scanned {scanned} found {found}', flush=True)
+          print(f'DONE scanned={scanned} found={found}')
+          print('NAMES:', named[:40])
+          PY
+
+      - name: list results
+        run: |
+          ls -lh /tmp/out | head -20
+          du -sh /tmp/out
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: blockarea-json
+          path: /tmp/out
+          retention-days: 7
+          if-no-files-found: warn
