@@ -1,0 +1,102 @@
+name: extract-all-charts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: download streaming pack
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download phigros-4.1.0.1 --pattern "Phigros_4.1.0.1_StreamingAssetsPack.apk" --dir /tmp
+          ls -lh /tmp/*.apk
+
+      - name: unpack apk
+        run: |
+          mkdir -p /tmp/sa
+          unzip -q /tmp/*.apk -d /tmp/sa
+          find /tmp/sa -name "*.bundle" | wc -l
+
+      - name: setup python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: install unitypy
+        run: pip install -q UnityPy
+
+      - name: dump all charts
+        run: |
+          mkdir -p /tmp/charts
+          python3 - <<'PY'
+          import UnityPy, os, json
+          from UnityPy.enums import ClassIDType
+          outdir='/tmp/charts'
+          index={}
+          cnt=0; scanned=0; bundles_with_chart=0
+          for root,_,files in os.walk('/tmp/sa'):
+              for f in files:
+                  if not f.endswith('.bundle'): continue
+                  p=os.path.join(root,f); scanned+=1
+                  base=f[:-7]
+                  names=[]; charts=[]
+                  try:
+                      env=UnityPy.load(p)
+                      for obj in env.objects:
+                          if obj.type != ClassIDType.TextAsset: continue
+                          try: d=obj.read()
+                          except Exception: continue
+                          nm=getattr(d,'m_Name',None) or ''
+                          txt=getattr(d,'m_Script',None)
+                          if txt is None: txt=getattr(d,'text',None)
+                          if isinstance(txt,bytes): txt=txt.decode('utf-8','ignore')
+                          if not isinstance(txt,str): continue
+                          if nm: names.append(nm)
+                          if 'judgeLineList' in txt:
+                              try: json.loads(txt)
+                              except Exception: continue
+                              charts.append((nm,txt))
+                      # 也记录非文本对象名，便于反查曲目
+                      for obj in env.objects:
+                          if obj.type == ClassIDType.TextAsset: continue
+                          try:
+                              nm2=getattr(obj.read(),'m_Name',None)
+                              if nm2: names.append(str(nm2))
+                          except Exception: pass
+                  except Exception:
+                      pass
+                  if charts:
+                      bundles_with_chart+=1
+                      for nm,txt in charts:
+                          fn=f"{base}__{nm or 'chart'}.json"
+                          open(os.path.join(outdir,fn),'w',encoding='utf-8').write(txt)
+                          cnt+=1
+                      index[base]=sorted(set(names))[:40]
+                  if scanned%200==0:
+                      print(f'scanned {scanned} charts {cnt}', flush=True)
+          json.dump(index, open('/tmp/charts/_index_bundles.json','w'), ensure_ascii=False)
+          print(f'DONE bundles={scanned} with_chart={bundles_with_chart} charts={cnt}')
+          PY
+          du -sh /tmp/charts
+          ls /tmp/charts | head -5
+          ls /tmp/charts | wc -l
+
+      - name: zip
+        run: |
+          cd /tmp && zip -q -r charts_all.zip charts
+          ls -lh /tmp/charts_all.zip
+
+      - name: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: phigros-4101-all-charts
+          path: /tmp/charts_all.zip
+          retention-days: 7
